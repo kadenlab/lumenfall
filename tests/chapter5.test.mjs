@@ -9,7 +9,7 @@ import {travel} from '../app/debug/debug-actions.ts';
 import {buildEditorScene} from '../app/editor/scene-adapter.ts';
 import chapter from '../app/chapters/chapter-5/chapter-config.ts';
 import {placements} from '../app/chapters/chapter-5/object-config.ts';
-import {flags,canEnter,operate} from '../app/chapters/chapter-5/state.ts';
+import {flags,canEnter,operate,cityOpen,respawnPoint} from '../app/chapters/chapter-5/state.ts';
 function context(){const s=prepareChapterSwitch(decode(JSON.stringify(encode(legacy()))),'chapter-5',chapter.start);chapter.initialize(s);const c={state:s,progress:progress(s.campaign),objects:[],modal:'',save(){c.saved=JSON.stringify(encode(s))},talk(n,l,cb){c.lines=l;c.after=cb},build(){},renderUI(){},notify(){},maxHP:()=>400,maxMP:()=>130,transition:async area=>{s.area=area},finish(){throw Error('Phase 1 must not finish chapter')},startBattle(o){c.enemy=o.id}};return c}
 function interact(c,area,id){c.state.area=area;const o=placements[area].find(p=>p.id===id);assert.ok(o,id);chapter.interact(c,o);if(c.after){const cb=c.after;c.after=null;cb()}}
 function legacy(){const s=fresh();for(let n=1;n<=4;n++){const id='chapter-'+n;progress(s.campaign,id).completed=true;s.campaign.completedChapters.push(id)}s.campaign.currentChapter='chapter-4';s.gold=1234;s.potions=9;s.ethers=8;migrateTrials(s);return s}
@@ -31,3 +31,25 @@ test('C5 three treasure IDs award exactly once and survive reload',()=>{const c=
 test('C5 enemy placement IDs exactly match definitions and ordinary turn combat is winnable',()=>{assert.deepEqual(Object.values(placements).flat().filter(p=>p.kind==='enemy').map(p=>p.id).sort(),Object.keys(chapter.enemies).sort());for(const [id,e]of Object.entries(chapter.enemies)){const c=context(),s=c.state;s.lv=14;s.hp=maxHealth(s);s.mp=134;awardGear(s,'ring-sword');awardGear(s,'ring-cloak');let hp=e.hp;for(let turn=1;turn<40&&hp>0&&s.hp>0;turn++){const cmd=id==='machine-wolf'&&turn%3===0?'guard':'attack';hp-=cmd==='attack'?17+s.lv*4+weaponBonus(s):0;if(hp>0)s.hp-=incoming(s,enemyAttack(c,id,turn,cmd,e.attack),cmd==='guard',()=>1);regenerate(s)}assert.ok(hp<=0&&s.hp>0,id);assert.ok(!e.boss)}});
 test('C5 moth drain respects resistance and starfire; wolf telegraph matches attack turn',()=>{const c=context();c.state.mp=20;enemyAttack(c,'lamp-moth',1,'attack',29);assert.equal(c.state.mp,17);enemyAttack(c,'lamp-moth',2,'fire',29);assert.equal(c.state.mp,17);awardGear(c.state,'silent-cloth');enemyAttack(c,'lamp-moth',3,'attack',29);assert.ok(c.state.mp>=15);assert.match(status(c,'machine-wolf',2),/防御/);assert.equal(enemyAttack(c,'machine-wolf',3,'guard',33),58)});
 test('C5 artificial Cleared remains DEBUG only; Part 1 End is incomplete',async()=>{const n=await travel(fresh(),'chapter-5',undefined,'Part 1 End');assert.equal(progress(n.campaign).completed,false);assert.equal(flags(n).part1Complete,true);const d=await travel(n,'chapter-5',undefined,'Cleared');assert.equal(d.debugModified,true);assert.equal(flags(d).debugArtificialClear,true);assert.equal(progress(d.campaign).completed,true)});
+
+test('C5 ash-eater victory gates the city: defeat respawn and normalize cannot bypass it',()=>{
+ const c=context(),s=c.state;
+ assert.equal(cityOpen(s),false);assert.equal(canEnter(s,1),false);assert.equal(canEnter(s,0),true);
+ assert.deepEqual(respawnPoint(s),{area:0,x:0,z:16});assert.deepEqual(chapter.respawnFor(s),{area:0,x:0,z:16});
+ // A pre-fix save left inside the city without victory or progress returns to the road, never stuck.
+ s.area=1;s.x=0;s.z=16;chapter.normalize(s);assert.equal(s.area,0);assert.ok(chapter.walkable(s,s.x,s.z));
+ // The city exit stays shut until the mandatory victory.
+ interact(c,0,'city');assert.equal(s.area,0);
+ c.progress.defeatedEnemies.push('ash-eater');
+ assert.equal(cityOpen(s),true);assert.equal(canEnter(s,1),true);
+ assert.deepEqual(respawnPoint(s),{area:1,x:0,z:16});
+ s.area=1;s.x=0;s.z=16;chapter.normalize(s);assert.equal(s.area,1);
+ interact(c,0,'city');assert.equal(s.area,1);
+});
+test('C5 pre-fix save that already met Elna past the gate is grandfathered, not sent back',()=>{
+ const c=context(),s=c.state;flags(s).elnaMet=true;
+ assert.equal(cityOpen(s),true);assert.equal(canEnter(s,1),true);assert.equal(canEnter(s,2),true);assert.equal(canEnter(s,3),true);
+ assert.deepEqual(respawnPoint(s),{area:1,x:0,z:16});
+ s.area=1;s.x=0;s.z=16;chapter.normalize(s);assert.equal(s.area,1);
+ const d=decode(JSON.stringify(encode(s)));assert.equal(canEnter(d,1),true);assert.deepEqual(respawnPoint(d),{area:1,x:0,z:16});
+});

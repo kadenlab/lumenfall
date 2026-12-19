@@ -17,6 +17,8 @@ No Chapter 6 registration/unlock, boss, new equipment, or empty MAP 5 is added.
 
 Connections: 0 ↔ 1 ↔ 2, 1 ↔ 3 ↔ 4. The city exit from 0 requires `ash-eater` victory. Elna opens investigations 2/3; restored passage opens 4. Map 4 has no exit to an unimplemented map.
 
+Defeat respawn (fixed 2026-12-19): before the `ash-eater` victory, defeat returns the party to MAP 0 (the road), and `canEnter`/`normalize` also refuse MAP 1, so the mandatory victory cannot be bypassed by losing. After the victory, defeat respawns in MAP 1 as before. Saves that already met Elna past the gate before this fix (`elnaMet`) are grandfathered and keep city access, so no existing save is sent back or stuck. Implemented via optional `Chapter.respawnFor` (common defeat handling falls back to static `respawn` for other chapters); save schema v2 unchanged.
+
 ## Narrative and replay
 
 The altered flow from the ring sea may feed the great furnace. Van's purpose remains unknown.
