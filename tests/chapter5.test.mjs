@@ -53,3 +53,14 @@ test('C5 pre-fix save that already met Elna past the gate is grandfathered, not 
  s.area=1;s.x=0;s.z=16;chapter.normalize(s);assert.equal(s.area,1);
  const d=decode(JSON.stringify(encode(s)));assert.equal(canEnter(d,1),true);assert.deepEqual(respawnPoint(d),{area:1,x:0,z:16});
 });
+test('C5 grandfathered save can leave for the road and re-enter the city without victory',()=>{
+ const c=context(),s=c.state;flags(s).elnaMet=true;flags(s).officeRecord=true;
+ const before={xp:s.xp,flags:{...flags(s)},defeated:[...c.progress.defeatedEnemies]};
+ interact(c,1,'road');assert.equal(s.area,0);
+ c.objects=placements[0];assert.equal(chapter.goal(c).id,'city');
+ interact(c,0,'city');assert.equal(s.area,1);
+ assert.equal(s.xp,before.xp);assert.deepEqual(flags(s),before.flags);assert.deepEqual(c.progress.defeatedEnemies,before.defeated);
+ // Without victory or Elna, the road exit and guide still point at the ash-eater.
+ const c2=context();c2.objects=placements[0];assert.equal(chapter.goal(c2).id,'ash-eater');
+ interact(c2,0,'city');assert.equal(c2.state.area,0);
+});
