@@ -1,10 +1,10 @@
 import type {ChapterContext,WorldObject} from '../types.ts';
-import {flags,canEnter,operate,syncQuest} from './state.ts';
+import {flags,canEnter,cityOpen,operate,syncQuest} from './state.ts';
 import {placements,treasures} from './object-config.ts';
 import {dialogue} from './dialogue-config.ts';
 export function begin(c:ChapterContext){if(!flags(c.state).introSeen){c.talk('灰に沈む灯',dialogue.intro,()=>{flags(c.state).introSeen=true;c.save()})}}
 export function goal(c:ChapterContext){const f=flags(c.state),a=c.state.area;let id='';
- if(a===0)id=c.progress.defeatedEnemies.includes('ash-eater')?'city':'ash-eater';
+ if(a===0)id=cityOpen(c.state)?'city':'ash-eater';
  if(a===1)id=!f.elnaMet||f.officeRecord&&f.mineRecord&&!f.part1Complete?'elna':!f.officeRecord?'office':!f.mineRecord?'conduit':'touma';
  if(a===2)id=!f.baldoMet?'baldo':!f.officeRecord?'office-record':'lower';
  if(a===3)id=f.mineRecord?'lower':!f.passageRestored?['cooling','distribution','power'][Number(f.puzzleStep)||0]:'mine';
@@ -15,7 +15,7 @@ export function interact(c:ChapterContext,o:WorldObject){const s=c.state,f=flags
  if(o.kind==='spring'){s.hp=c.maxHP();s.mp=c.maxMP();c.save();c.talk(o.name,['細い配熱管のそばで休んだ。HP・MPが全回復した。何度でも休める。']);return}
  if(o.kind==='shop'){c.modal='shop';c.renderUI();return}
  if(o.kind==='exit'){const dest=placements[s.area].find(row=>row.id===o.id)?.destination;
-  if(s.area===0&&dest===1&&!p.defeatedEnemies.includes('ash-eater')){c.talk('ミナ',['道の灰が動いてる。あの魔物を鎮めてから、街へ行こう。']);return}
+  if(s.area===0&&dest===1&&!cityOpen(s)){c.talk('ミナ',['道の灰が動いてる。あの魔物を鎮めてから、街へ行こう。']);return}
   if(dest!==undefined&&canEnter(s,dest)){void c.transition(dest).catch(()=>{});return}
   c.talk('ミナ',[dest===4?'点検記録を読もう。冷却、分配、通電の順に操作すれば開くよ。':'まず下層区のエルナに話を聞こう。']);return;
  }
