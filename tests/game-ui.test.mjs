@@ -137,3 +137,23 @@ test('corrupt backup cannot be restored and leaves current save untouched',async
   assert.match(h.w.document.body.textContent,/復元できませんでした/);
  }finally{h.close()}
 });
+test('startup recovers an interrupted restore swap from its journal before title',async()=>{
+ const previous=fresh();previous.lv=5;previous.gold=111;
+ const backup=JSON.stringify(encode(previous));
+ let current;
+ const h=await harness(390,'',completed3(),w=>{
+  current=w.localStorage.getItem('lumenfall-save');
+  // Mixed state left by a swap whose second write and rollback both failed.
+  w.localStorage.setItem('lumenfall-save',backup);
+  w.localStorage.setItem('lumenfall-save-backup',backup);
+  w.localStorage.setItem('lumenfall-save-swap-journal',JSON.stringify({version:1,
+   before:{save:current,legacy:null,backup},
+   after:{save:backup,legacy:null,backup:current}}));
+ });
+ try{
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),current,'current restored at startup');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),backup,'backup restored at startup');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-swap-journal'),null,'journal cleared at startup');
+  assert.ok(h.button('restore'),'title offers restore after recovery');
+ }finally{h.close()}
+});
