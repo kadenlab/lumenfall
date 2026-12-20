@@ -125,6 +125,20 @@ test('corrupt journal is pending and blocks save; done marker never blocks',()=>
  writeSave(f.storage,progressed);
  assert.equal(decode(f.data.get(SAVE_KEY)).gold,555,'done marker does not block save');
 });
+test('empty-string journal is corrupt: pending, blocks save, recovery fails',()=>{
+ const f=swapFixture(null);
+ assert.equal(hasPendingSwapJournal(f.storage),false,'missing key means no journal');
+ assert.equal(recoverSwapJournal(f.storage),false,'missing key recovery is a no-op');
+ f.data.set(JOURNAL_KEY,'');
+ assert.equal(hasPendingSwapJournal(f.storage),true,'empty string is not no-journal');
+ assert.throws(()=>writeSave(f.storage,fresh()),/復旧が完了していないため保存できません/);
+ assert.equal(f.data.get(SAVE_KEY),f.current,'blocked save writes nothing');
+ assert.throws(()=>recoverSwapJournal(f.storage),/次回起動時に記録の復旧を試みます/,'empty journal stays unrecovered for retry');
+ assert.equal(f.data.get(JOURNAL_KEY),'','failed recovery leaves journal untouched');
+ assert.equal(f.data.get(SAVE_KEY),f.current,'failed recovery writes nothing');
+ f.data.set(JOURNAL_KEY,JSON.stringify({version:1,done:true}));
+ assert.equal(hasPendingSwapJournal(f.storage),false,'done marker still never blocks');
+});
 test('done marker cleanup failure is not unrecovered; consistent journal downgrades to done',()=>{
  const f=swapFixture(k=>k===JOURNAL_KEY);
  f.data.set(JOURNAL_KEY,JSON.stringify({version:1,done:true}));

@@ -188,6 +188,21 @@ test('startup recovery failure disables title actions except retry; retry succes
   for(const id of ['new','load','restore'])assert.equal(h.button(id).disabled,false,id+' enabled after recovery');
  }finally{h.close()}
 });
+test('empty-string journal at startup is unrecovered: title disabled except retry',async()=>{
+ const previous=fresh();previous.gold=111;
+ const h=await harness(390,'',completed3(),w=>{
+  w.localStorage.setItem('lumenfall-save-backup',JSON.stringify(encode(previous)));
+  w.localStorage.setItem('lumenfall-save-swap-journal','');
+ });
+ try{
+  for(const id of ['new','load','restore'])assert.equal(h.button(id).disabled,true,id+' disabled with empty journal');
+  assert.equal(h.button('recover-retry').disabled,false,'retry offered for empty journal');
+  await h.click('recover-retry');
+  assert.equal(h.button('load').disabled,true,'empty journal retry stays unrecovered');
+  assert.match(h.w.document.body.textContent,/復旧を完了できませんでした/);
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-swap-journal'),'','empty journal left untouched');
+ }finally{h.close()}
+});
 test('done journal marker at startup is cleanup only and title stays normal',async()=>{
  const previous=fresh();previous.gold=111;
  const h=await harness(390,'',completed3(),w=>{

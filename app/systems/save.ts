@@ -42,11 +42,12 @@ function validRaw(v:any):v is RawSave{return validObject(v)&&[v.save,v.legacy,v.
 // now would be rolled back by the next startup recovery. A done marker only
 // needs cleanup, so it never blocks.
 export function hasPendingSwapJournal(storage:Pick<Storage,'getItem'>){
- const raw=storage.getItem(JOURNAL_KEY);if(!raw)return false;
+ // Only a missing key means no journal; an empty string is a corrupt journal.
+ const raw=storage.getItem(JOURNAL_KEY);if(raw===null)return false;
  try{const journal=JSON.parse(raw);return !(journal?.version===1&&journal.done===true)}catch{return true}
 }
 export function recoverSwapJournal(storage:SwapStorage){
- const raw=storage.getItem(JOURNAL_KEY);if(!raw)return false;
+ const raw=storage.getItem(JOURNAL_KEY);if(raw===null)return false;
  let journal:any;try{journal=JSON.parse(raw)}catch{throw Error(RECOVER_LATER)}
  if(journal?.version!==1||!(journal.done===true||(validRaw(journal.before)&&validRaw(journal.after))))throw Error(RECOVER_LATER);
  if(journal.done===true){try{storage.removeItem(JOURNAL_KEY)}catch{}return true}
