@@ -4,7 +4,7 @@ import {migrateChapterUnlocks} from './chapter-unlocks.ts';
 import {fresh} from './state.ts';
 import type {GameState} from './state.ts';
 import {migrateV1} from '../chapters/chapter-1/migrate.ts';
-export const SAVE_VERSION=2, SAVE_KEY='lumenfall-save', LEGACY_KEY='lumenfall-v1';
+export const SAVE_VERSION=2, SAVE_KEY='lumenfall-save', LEGACY_KEY='lumenfall-v1', BACKUP_KEY='lumenfall-save-backup';
 export function encode(s:GameState){const {campaign,area,x,z,time,...player}=s;return {version:SAVE_VERSION,campaign,location:{area,x,z},player,playTime:time}}
 function validObject(v:any){return v&&typeof v==='object'&&!Array.isArray(v)}
 export function decode(raw:string):GameState{
@@ -24,3 +24,6 @@ export function decode(raw:string):GameState{
 export function readSave(storage:Pick<Storage,'getItem'>){const raw=storage.getItem(SAVE_KEY)??storage.getItem(LEGACY_KEY);if(!raw)throw Error('読み込める記録がありません');return decode(raw)}
 export function writeSave(storage:Pick<Storage,'setItem'>,s:GameState){storage.setItem(SAVE_KEY,JSON.stringify(encode(s)))}
 export function hasSave(storage:Pick<Storage,'getItem'>){return !!(storage.getItem(SAVE_KEY)||storage.getItem(LEGACY_KEY))}
+export function hasBackup(storage:Pick<Storage,'getItem'>){return !!storage.getItem(BACKUP_KEY)}
+export function backupSave(storage:Pick<Storage,'getItem'|'setItem'>){const raw=storage.getItem(SAVE_KEY)??storage.getItem(LEGACY_KEY);if(raw)storage.setItem(BACKUP_KEY,raw);return !!raw}
+export function swapBackup(storage:Pick<Storage,'getItem'|'setItem'|'removeItem'>){const backup=storage.getItem(BACKUP_KEY);if(!backup)throw Error('復元できる記録がありません');decode(backup);const current=storage.getItem(SAVE_KEY)??storage.getItem(LEGACY_KEY);storage.setItem(SAVE_KEY,backup);if(current)storage.setItem(BACKUP_KEY,current);else storage.removeItem(BACKUP_KEY)}

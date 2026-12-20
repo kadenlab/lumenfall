@@ -3,14 +3,14 @@ import test from 'node:test';import assert from 'node:assert/strict';import {reg
 registerHooks({resolve(spec,ctx,next){if(spec.startsWith('.')&&!/\.(ts|js|mjs|css)$/.test(spec)&&ctx.parentURL?.includes('/app/')){const u=new URL(spec+'.ts',ctx.parentURL);if(existsSync(u))return next(u.href,ctx)}return next(spec,ctx)},load(url,ctx,next){if(url.endsWith('/software.ts'))return {format:'module',source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8'),{mode:'transform'}),shortCircuit:true};if(url.endsWith('.css'))return {format:'module',source:'',shortCircuit:true};return next(url,ctx)}});
 const {fresh}=await import('../app/systems/state.ts');const {createProgress}=await import('../app/systems/progression.ts');const {encode,decode}=await import('../app/systems/save.ts');const {startGame}=await import('../app/game.ts');const {SoftwareRenderer}=await import('../app/software.ts');
 function completed3(){const s=fresh();s.lv=11;s.hp=340;s.mp=110;s.potions=8;s.ethers=7;s.sword=s.armor=true;s.gold=420;for(const id of ['chapter-1','chapter-2','chapter-3']){s.campaign.chapters[id]=createProgress();s.campaign.chapters[id].completed=true}s.campaign.completedChapters=['chapter-1','chapter-2','chapter-3'];s.campaign.unlockedChapters=[...s.campaign.completedChapters];s.campaign.currentChapter='chapter-3';s.area=0;s.x=0;s.z=17;return s}
-async function harness(width=1280,search='',saved=completed3()){
+async function harness(width=1280,search='',saved=completed3(),setup){
  const dom=new JSDOM('<main><canvas id="world"></canvas><div id="ui"></div><div id="fade"></div><div id="floaters"></div><div id="loading"></div></main>',{url:'https://test.invalid/'+search,pretendToBeVisual:true});const w=dom.window;let now=0,seq=0;const jobs=new Map(),original=new Map();
  const set=(k,v)=>{original.set(k,Object.getOwnPropertyDescriptor(globalThis,k));Object.defineProperty(globalThis,k,{configurable:true,writable:true,value:v})};
  for(const k of ['window','document','localStorage','location','HTMLElement','HTMLCanvasElement'])set(k,k==='window'?w:w[k]);set('AudioContext',class {state='running';currentTime=0;destination={};resume(){}close(){}createOscillator(){return {frequency:{value:0},connect(){},start(){},stop(){}}}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}}}});set('innerWidth',width);set('innerHeight',width<600?844:800);set('devicePixelRatio',1);set('matchMedia',()=>({matches:width<600}));set('performance',{now:()=>now});
  const timeout=(fn,ms=0)=>{const id=++seq;jobs.set(id,{fn,at:now+ms});return id},clear=id=>jobs.delete(id);set('setTimeout',timeout);set('clearTimeout',clear);set('requestAnimationFrame',fn=>timeout(()=>fn(now),16));set('cancelAnimationFrame',clear);w.setTimeout=timeout;w.clearTimeout=clear;
  const ctx2=new Proxy({createImageData:(x,y)=>({data:new Uint8ClampedArray(x*y*4)}),createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>k in o?o[k]:(()=>{})});w.HTMLCanvasElement.prototype.getContext=function(type){return type==='2d'?ctx2:null};
  w.HTMLElement.prototype.setPointerCapture=function(id){this._capture=id};w.HTMLElement.prototype.hasPointerCapture=function(id){return this._capture===id};w.HTMLElement.prototype.releasePointerCapture=function(){this._capture=null};
- let renderedScene;let renders=0;const originalRender=SoftwareRenderer.prototype.render;SoftwareRenderer.prototype.render=function(scene,camera){renderedScene=scene;renders++;scene.updateMatrixWorld();camera.updateMatrixWorld()};if(saved)w.localStorage.setItem('lumenfall-save',JSON.stringify(encode(saved)));
+ let renderedScene;let renders=0;const originalRender=SoftwareRenderer.prototype.render;SoftwareRenderer.prototype.render=function(scene,camera){renderedScene=scene;renders++;scene.updateMatrixWorld();camera.updateMatrixWorld()};if(saved)w.localStorage.setItem('lumenfall-save',JSON.stringify(encode(saved)));setup?.(w);
  const dispose=await startGame();
  const flush=async()=>{for(let i=0;i<50;i++)await new Promise(r=>setImmediate(r))};
  const advance=async(ms)=>{const end=now+ms;for(let i=0;i<20000;i++){let id=-1,next=Infinity;for(const [k,v]of jobs)if(v.at<next){id=k;next=v.at}if(next>end)break;now=next;const job=jobs.get(id);jobs.delete(id);job.fn()}now=end;await flush()};
@@ -82,15 +82,58 @@ test('new game warns before overwriting an existing save; cancel preserves it',a
  const h=await harness(390,'',completed3());
  try{
   const before=h.w.localStorage.getItem('lumenfall-save');
+  assert.equal(h.button('restore'),null,'no backup must hide restore');
   await h.click('new');
   assert.ok(h.button('new-cancel'),'cancel offered');
   assert.ok(h.button('new-overwrite'),'overwrite offered');
   assert.equal(h.w.document.activeElement,h.button('new-cancel'),'cancel is the initial selection');
   assert.equal(h.w.localStorage.getItem('lumenfall-save'),before,'warning alone must not overwrite');
+  const tab=shift=>h.w.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',shiftKey:!!shift,bubbles:true}));
+  tab();assert.equal(h.w.document.activeElement,h.button('new-overwrite'),'tab moves within modal');
+  tab();assert.equal(h.w.document.activeElement,h.button('new-cancel'),'tab wraps inside modal');
+  tab(true);assert.equal(h.w.document.activeElement,h.button('new-overwrite'),'shift+tab wraps inside modal');
   await h.click('new-cancel');
+  assert.equal(h.w.document.activeElement,h.button('new'),'focus returns to new game button');
   assert.equal(h.button('new-overwrite'),null,'warning dismissed');
   assert.equal(h.w.localStorage.getItem('lumenfall-save'),before,'cancel preserves save');
-  await h.click('new');await h.click('new-overwrite');await h.dialogues();
+  await h.click('new');await h.click('new-overwrite');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),before,'overwrite keeps previous save as backup');
+  await h.dialogues();
   const s=await h.read();assert.equal(s.campaign.currentChapter,'chapter-1');assert.equal(s.lv,1);
+ }finally{h.close()}
+});
+
+test('restore swaps current and backup saves; cancel and focus trap preserve both',async()=>{
+ const previous=fresh();previous.lv=5;previous.gold=111;
+ const h=await harness(390,'',completed3(),w=>w.localStorage.setItem('lumenfall-save-backup',JSON.stringify(encode(previous))));
+ try{
+  const current=h.w.localStorage.getItem('lumenfall-save'),backup=h.w.localStorage.getItem('lumenfall-save-backup');
+  assert.ok(h.button('restore'),'backup shows restore');
+  await h.click('restore');
+  assert.equal(h.w.document.activeElement,h.button('restore-cancel'),'cancel is the initial selection');
+  h.w.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
+  assert.equal(h.w.document.activeElement,h.button('restore-swap'));
+  h.w.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
+  assert.equal(h.w.document.activeElement,h.button('restore-cancel'),'tab wraps inside restore modal');
+  await h.click('restore-cancel');
+  assert.equal(h.w.document.activeElement,h.button('restore'),'focus returns to restore button');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),current,'cancel preserves current');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),backup,'cancel preserves backup');
+  await h.click('restore');await h.click('restore-swap');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),backup,'restore installs backup');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),current,'restore keeps current as new backup');
+  await h.click('restore');await h.click('restore-swap');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),current,'second restore swaps back');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),backup);
+ }finally{h.close()}
+});
+test('corrupt backup cannot be restored and leaves current save untouched',async()=>{
+ const h=await harness(390,'',completed3(),w=>w.localStorage.setItem('lumenfall-save-backup','broken'));
+ try{
+  const current=h.w.localStorage.getItem('lumenfall-save');
+  await h.click('restore');await h.click('restore-swap');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),current,'current save unchanged');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),'broken','backup unchanged');
+  assert.match(h.w.document.body.textContent,/復元できませんでした/);
  }finally{h.close()}
 });
