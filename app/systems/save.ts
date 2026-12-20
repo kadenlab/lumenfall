@@ -22,7 +22,8 @@ export function decode(raw:string):GameState{
  for(const k of ['xp','gold','potions','ethers'] as const)s[k]=Math.max(0,Math.floor(s[k]));s.x=Math.max(-21,Math.min(21,s.x));s.z=Math.max(-21,Math.min(21,s.z));s.sword=!!s.sword;s.armor=!!s.armor;return s;
 }
 export function readSave(storage:Pick<Storage,'getItem'>){const raw=storage.getItem(SAVE_KEY)??storage.getItem(LEGACY_KEY);if(!raw)throw Error('読み込める記録がありません');return decode(raw)}
-export function writeSave(storage:Pick<Storage,'setItem'>,s:GameState){storage.setItem(SAVE_KEY,JSON.stringify(encode(s)))}
+export const RECOVERY_PENDING='記録の復旧が完了していないため保存できません。「復旧を再試行」してください';
+export function writeSave(storage:Pick<Storage,'getItem'|'setItem'>,s:GameState){if(hasPendingSwapJournal(storage))throw Error(RECOVERY_PENDING);storage.setItem(SAVE_KEY,JSON.stringify(encode(s)))}
 export function hasSave(storage:Pick<Storage,'getItem'>){return !!(storage.getItem(SAVE_KEY)||storage.getItem(LEGACY_KEY))}
 export function hasBackup(storage:Pick<Storage,'getItem'>){return !!storage.getItem(BACKUP_KEY)}
 export function backupSave(storage:Pick<Storage,'getItem'|'setItem'|'removeItem'>){recoverSwapJournal(storage);const raw=storage.getItem(SAVE_KEY)??storage.getItem(LEGACY_KEY);if(raw)storage.setItem(BACKUP_KEY,raw);return !!raw}
@@ -37,12 +38,25 @@ function sameRaw(a:RawSave,b:RawSave){return a.save===b.save&&a.legacy===b.legac
 function writeRaw(storage:SwapStorage,key:string,value:string|null){if(value===null)storage.removeItem(key);else storage.setItem(key,value)}
 function restoreRaw(storage:SwapStorage,raw:RawSave){const cur=snapshot(storage);if(cur.backup!==raw.backup)writeRaw(storage,BACKUP_KEY,raw.backup);if(cur.save!==raw.save)writeRaw(storage,SAVE_KEY,raw.save);if(cur.legacy!==raw.legacy)writeRaw(storage,LEGACY_KEY,raw.legacy)}
 function validRaw(v:any):v is RawSave{return validObject(v)&&[v.save,v.legacy,v.backup].every(x=>x===null||typeof x==='string')}
+// A journal that still needs recovery blocks normal saves: writing progress
+// now would be rolled back by the next startup recovery. A done marker only
+// needs cleanup, so it never blocks.
+export function hasPendingSwapJournal(storage:Pick<Storage,'getItem'>){
+ const raw=storage.getItem(JOURNAL_KEY);if(!raw)return false;
+ try{const journal=JSON.parse(raw);return !(journal?.version===1&&journal.done===true)}catch{return true}
+}
 export function recoverSwapJournal(storage:SwapStorage){
  const raw=storage.getItem(JOURNAL_KEY);if(!raw)return false;
  let journal:any;try{journal=JSON.parse(raw)}catch{throw Error(RECOVER_LATER)}
  if(journal?.version!==1||!(journal.done===true||(validRaw(journal.before)&&validRaw(journal.after))))throw Error(RECOVER_LATER);
- if(journal.done!==true){const cur=snapshot(storage);if(!sameRaw(cur,journal.before)&&!sameRaw(cur,journal.after))restoreRaw(storage,journal.before)}
- storage.removeItem(JOURNAL_KEY);return true;
+ if(journal.done===true){try{storage.removeItem(JOURNAL_KEY)}catch{}return true}
+ const cur=snapshot(storage);if(!sameRaw(cur,journal.before)&&!sameRaw(cur,journal.after))restoreRaw(storage,journal.before);
+ try{storage.removeItem(JOURNAL_KEY)}catch{
+  // Records are consistent again; if the journal itself cannot be removed,
+  // downgrade it to a done marker so later saves are not rolled back.
+  try{storage.setItem(JOURNAL_KEY,JSON.stringify({version:1,done:true}))}catch{throw Error(RECOVER_LATER)}
+ }
+ return true;
 }
 export function swapBackup(storage:SwapStorage){
  try{recoverSwapJournal(storage)}catch{throw Error(RECOVER_LATER)}

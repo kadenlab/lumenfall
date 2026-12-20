@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fresh} from '../app/systems/state.ts';
 import {travel} from '../app/debug/debug-actions.ts';
-import {decode,encode,readSave,writeSave,swapBackup,recoverSwapJournal,SAVE_KEY,BACKUP_KEY,JOURNAL_KEY} from '../app/systems/save.ts';
+import {decode,encode,readSave,writeSave,swapBackup,recoverSwapJournal,hasPendingSwapJournal,SAVE_KEY,BACKUP_KEY,JOURNAL_KEY} from '../app/systems/save.ts';
 import {debugStorage} from '../app/debug/gate.ts';
 import {startCase,scan} from '../app/investigations/state.ts';
 import {claim} from '../app/investigations/rewards.ts';
@@ -98,4 +98,64 @@ test('debug swap uses debug keys including journal and never touches normal save
  assert.equal(f.data.get(SAVE_KEY),f.current,'normal save untouched');
  assert.equal(f.data.get(BACKUP_KEY),f.backup,'normal backup untouched');
  assert.equal(f.data.get(JOURNAL_KEY),normalJournal,'normal journal untouched');
+});
+
+test('pending swap journal blocks normal save until recovery completes',()=>{
+ const f=swapFixture((k,v)=>(k===BACKUP_KEY&&v===f.current)||(k===SAVE_KEY&&v===f.current));
+ assert.throws(()=>swapBackup(f.storage),/次回起動時に記録の復旧を試みます/);
+ assert.equal(hasPendingSwapJournal(f.storage),true,'mixed state is pending recovery');
+ const progressed=fresh();progressed.gold=999;
+ assert.throws(()=>writeSave(f.storage,progressed),/復旧が完了していないため保存できません/,'save failure is explicit, not silent');
+ assert.equal(f.data.get(SAVE_KEY),f.backup,'blocked save writes nothing');
+ f.heal();
+ assert.equal(recoverSwapJournal(f.storage),true);
+ assert.equal(hasPendingSwapJournal(f.storage),false);
+ writeSave(f.storage,progressed);
+ assert.equal(decode(f.data.get(SAVE_KEY)).gold,999,'save works after recovery');
+});
+test('corrupt journal is pending and blocks save; done marker never blocks',()=>{
+ const f=swapFixture(null);
+ f.data.set(JOURNAL_KEY,'broken');
+ assert.equal(hasPendingSwapJournal(f.storage),true);
+ assert.throws(()=>writeSave(f.storage,fresh()),/復旧が完了していないため保存できません/);
+ assert.equal(f.data.get(SAVE_KEY),f.current,'blocked save writes nothing');
+ f.data.set(JOURNAL_KEY,JSON.stringify({version:1,done:true}));
+ assert.equal(hasPendingSwapJournal(f.storage),false,'done marker is cleanup only');
+ const progressed=fresh();progressed.gold=555;
+ writeSave(f.storage,progressed);
+ assert.equal(decode(f.data.get(SAVE_KEY)).gold,555,'done marker does not block save');
+});
+test('done marker cleanup failure is not unrecovered; consistent journal downgrades to done',()=>{
+ const f=swapFixture(k=>k===JOURNAL_KEY);
+ f.data.set(JOURNAL_KEY,JSON.stringify({version:1,done:true}));
+ assert.equal(recoverSwapJournal(f.storage),true,'done cleanup failure still recovers');
+ assert.equal(hasPendingSwapJournal(f.storage),false);
+ // Records already consistent but journal removal fails: downgrade to done
+ // so later progress is not rolled back on next startup.
+ const g=swapFixture((k,v)=>k===JOURNAL_KEY&&v===null);
+ g.data.set(JOURNAL_KEY,JSON.stringify({version:1,
+  before:{save:g.current,legacy:null,backup:g.backup},
+  after:{save:g.backup,legacy:null,backup:g.current}}));
+ assert.equal(recoverSwapJournal(g.storage),true);
+ assert.equal(JSON.parse(g.data.get(JOURNAL_KEY)).done,true,'journal downgraded to done marker');
+ assert.equal(hasPendingSwapJournal(g.storage),false);
+});
+test('pending journal guard is separated between normal and debug storage',()=>{
+ const f=swapFixture(null);
+ const debugCurrent=JSON.stringify(encode(Object.assign(fresh(),{gold:222})));
+ f.data.set('lumenfall-debug-save',debugCurrent);
+ // Normal journal pending: debug save still works, normal save blocked.
+ f.data.set(JOURNAL_KEY,'broken');
+ const debugProgress=fresh();debugProgress.gold=444;
+ writeSave(debugStorage(f.storage),debugProgress);
+ assert.equal(decode(f.data.get('lumenfall-debug-save')).gold,444,'debug save unaffected by normal journal');
+ assert.throws(()=>writeSave(f.storage,fresh()),/復旧が完了していないため保存できません/);
+ // Debug journal pending: normal save still works, debug save blocked.
+ f.data.delete(JOURNAL_KEY);
+ f.data.set('lumenfall-debug-save-swap-journal','broken');
+ const normalProgress=fresh();normalProgress.gold=777;
+ writeSave(f.storage,normalProgress);
+ assert.equal(decode(f.data.get(SAVE_KEY)).gold,777,'normal save unaffected by debug journal');
+ assert.throws(()=>writeSave(debugStorage(f.storage),fresh()),/復旧が完了していないため保存できません/);
+ assert.equal(decode(f.data.get('lumenfall-debug-save')).gold,444,'blocked debug save writes nothing');
 });

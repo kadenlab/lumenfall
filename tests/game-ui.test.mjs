@@ -157,3 +157,60 @@ test('startup recovers an interrupted restore swap from its journal before title
   assert.ok(h.button('restore'),'title offers restore after recovery');
  }finally{h.close()}
 });
+test('startup recovery failure disables title actions except retry; retry success restores title',async()=>{
+ const previous=fresh();previous.lv=5;previous.gold=111;
+ const backup=JSON.stringify(encode(previous));
+ let current;
+ const h=await harness(390,'',completed3(),w=>{
+  current=w.localStorage.getItem('lumenfall-save');
+  w.localStorage.setItem('lumenfall-save',backup);
+  w.localStorage.setItem('lumenfall-save-backup',backup);
+  w.localStorage.setItem('lumenfall-save-swap-journal','broken');
+ });
+ try{
+  for(const id of ['new','load','restore'])assert.equal(h.button(id).disabled,true,id+' disabled while unrecovered');
+  assert.equal(h.button('recover-retry').disabled,false,'retry is the only title action');
+  assert.match(h.w.document.body.textContent,/復旧を再試行/);
+  h.button('load').click();
+  assert.ok(h.button('recover-retry'),'disabled continue cannot start the game');
+  await h.click('recover-retry');
+  assert.equal(h.button('load').disabled,true,'failed retry stays unrecovered');
+  assert.match(h.w.document.body.textContent,/復旧を完了できませんでした/);
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),backup,'failed retry writes no progress');
+  h.w.localStorage.setItem('lumenfall-save-swap-journal',JSON.stringify({version:1,
+   before:{save:current,legacy:null,backup},
+   after:{save:backup,legacy:null,backup:current}}));
+  await h.click('recover-retry');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save'),current,'retry restores current record');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-backup'),backup,'retry restores backup record');
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-swap-journal'),null,'journal cleared after retry');
+  assert.equal(h.button('recover-retry'),null,'retry hidden after recovery');
+  for(const id of ['new','load','restore'])assert.equal(h.button(id).disabled,false,id+' enabled after recovery');
+ }finally{h.close()}
+});
+test('done journal marker at startup is cleanup only and title stays normal',async()=>{
+ const previous=fresh();previous.gold=111;
+ const h=await harness(390,'',completed3(),w=>{
+  w.localStorage.setItem('lumenfall-save-backup',JSON.stringify(encode(previous)));
+  w.localStorage.setItem('lumenfall-save-swap-journal',JSON.stringify({version:1,done:true}));
+ });
+ try{
+  assert.equal(h.w.localStorage.getItem('lumenfall-save-swap-journal'),null,'done journal cleaned at startup');
+  assert.equal(h.button('recover-retry'),null,'no retry for done marker');
+  for(const id of ['new','load','restore'])assert.equal(h.button(id).disabled,false,id+' enabled');
+ }finally{h.close()}
+});
+test('unrecovered journal guard is separated between normal and debug title',async()=>{
+ const normal=await harness(390,'?debug=1',completed3(),w=>w.localStorage.setItem('lumenfall-save-swap-journal','broken'));
+ try{
+  assert.equal(normal.button('recover-retry'),null,'normal journal does not block debug title');
+  assert.equal(normal.button('new').disabled,false);
+  assert.equal(normal.button('load').disabled,false);
+ }finally{normal.close()}
+ const debug=await harness(390,'',completed3(),w=>w.localStorage.setItem('lumenfall-debug-save-swap-journal','broken'));
+ try{
+  assert.equal(debug.button('recover-retry'),null,'debug journal does not block normal title');
+  assert.equal(debug.button('new').disabled,false);
+  assert.equal(debug.button('load').disabled,false);
+ }finally{debug.close()}
+});
