@@ -8,6 +8,7 @@ export const gear={
  'ring-sword':{name:'環潮の剣',slot:'weapon',bonus:11,description:'攻撃 +11'},
  'still-blade':{name:'静波の刃',slot:'weapon',bonus:10,description:'攻撃 +10／剣攻撃時20%で敵攻撃 −12%（2行動）'},
  'ring-cloak':{name:'環海の外套',slot:'armor',bonus:6,description:'被ダメージ −6'},
+ 'ashguard-cloak':{name:'耐熱の外套',slot:'armor',bonus:7,description:'被ダメージ −7／炉熱による攻撃上昇を半減'},
  'silent-cloth':{name:'無響の衣',slot:'armor',bonus:5,description:'被ダメージ −5／環海の妨害・MP吸収を半減'}
 } as const;
 export type GearId=keyof typeof gear;
